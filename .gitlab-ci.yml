@@ -1,0 +1,87 @@
+stages:
+  - build
+  - deploy
+
+variables:
+  DOCKER_DRIVER: overlay2
+  DOCKER_TLS_CERTDIR: "/certs"
+
+# Build and Push Docker Images
+build:
+  stage: build
+  image: docker:latest
+  services:
+    - docker:dind
+  before_script:
+    - docker login -u $DOCKER_USERNAME -p $DOCKER_PASSWORD
+  script:
+    # Build images
+    - docker build -t $DOCKER_USERNAME/devops-fe:latest ./fe
+    - docker build -t $DOCKER_USERNAME/devops-be:latest ./be
+    - docker build -t $DOCKER_USERNAME/devops-db:latest ./db
+    
+    # Push images to Docker Hub
+    - docker push $DOCKER_USERNAME/devops-fe:latest
+    - docker push $DOCKER_USERNAME/devops-be:latest
+    - docker push $DOCKER_USERNAME/devops-db:latest
+  only:
+    - main
+    - master
+
+# Deploy to Node 1
+deploy-node1:
+  stage: deploy
+  image: alpine:latest
+  before_script:
+    - apk add --no-cache openssh-client
+    - eval $(ssh-agent -s)
+    - echo "$SSH_PRIVATE_KEY" | tr -d '\r' | ssh-add -
+    - mkdir -p ~/.ssh
+    - chmod 700 ~/.ssh
+    - ssh-keyscan -H $NODE1_IP >> ~/.ssh/known_hosts
+  script:
+    # Copy docker-compose to Node1
+    - scp docker-compose.yml $SSH_USER@$NODE1_IP:/home/devops/app/
+    
+    # Deploy on Node1
+    - ssh $SSH_USER@$NODE1_IP "
+        cd /home/devops/app &&
+        export DOCKER_USERNAME=$DOCKER_USERNAME &&
+        docker-compose pull &&
+        docker-compose up -d &&
+        docker-compose ps
+      "
+  only:
+    - main
+    - master
+  # Uncomment when VMs are accessible from GitLab runner
+  # when: manual
+
+# Deploy to Node 2
+deploy-node2:
+  stage: deploy
+  image: alpine:latest
+  before_script:
+    - apk add --no-cache openssh-client
+    - eval $(ssh-agent -s)
+    - echo "$SSH_PRIVATE_KEY" | tr -d '\r' | ssh-add -
+    - mkdir -p ~/.ssh
+    - chmod 700 ~/.ssh
+    - ssh-keyscan -H $NODE2_IP >> ~/.ssh/known_hosts
+  script:
+    # Copy docker-compose to Node2
+    - scp docker-compose.yml $SSH_USER@$NODE2_IP:/home/devops/app/
+    
+    # Deploy on Node2
+    - ssh $SSH_USER@$NODE2_IP "
+        cd /home/devops/app &&
+        export DOCKER_USERNAME=$DOCKER_USERNAME &&
+        docker-compose pull &&
+        docker-compose up -d &&
+        docker-compose ps
+      "
+  only:
+    - main
+    - master
+  # Uncomment when VMs are accessible from GitLab runner
+  # when: manual
